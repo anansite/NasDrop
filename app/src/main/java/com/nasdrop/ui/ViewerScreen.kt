@@ -3782,6 +3782,9 @@ fun AudioPlayer(
 							Icon(Icons.Rounded.Download, contentDescription = "保存到本地音乐", tint = OnMediaBackdrop)
 						}
 					}
+					IconButton(onClick = { showCastSheet = true }) {
+						Icon(Icons.Rounded.Cast, contentDescription = "DLNA 投屏", tint = OnMediaBackdrop)
+					}
 					if (onOpenExternal != null) {
 						IconButton(onClick = { onOpenExternal(activeEntry) }) {
 							Icon(Icons.Rounded.OpenInNew, contentDescription = "其他应用播放", tint = OnMediaBackdrop)
@@ -4119,9 +4122,11 @@ fun AudioPlayer(
 
 			Spacer(modifier = Modifier.height(18.dp))
 
-			// 5. 现代播放器统一底部控制台：主控行（循环 · 上一首 · 播放/暂停 · 下一首 · 列表）+ 底部拓展工具行（倍速 · DLNA 投屏）
+			// 5. 现代播放器统一单行底栏：循环/顺序 · 上一首 · 播放/暂停 · 下一首 · 倍速 · 播放列表(带数量角标)
 			Row(
-				modifier = Modifier.fillMaxWidth(),
+				modifier = Modifier
+					.fillMaxWidth()
+					.padding(bottom = 22.dp),
 				verticalAlignment = Alignment.CenterVertically,
 				horizontalArrangement = Arrangement.SpaceBetween,
 			) {
@@ -4130,26 +4135,26 @@ fun AudioPlayer(
 						val nextMode = BackgroundAudioController.cyclePlayMode()
 						Toast.makeText(context, nextMode.label, Toast.LENGTH_SHORT).show()
 					},
-					modifier = Modifier.size(44.dp),
+					modifier = Modifier.size(40.dp),
 				) {
 					Icon(
 						imageVector = if (playMode == AudioPlayMode.LOOP_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
 						contentDescription = playMode.label,
-						tint = if (playMode == AudioPlayMode.SEQUENTIAL) OnMediaBackdrop.copy(alpha = 0.7f) else Color(0xFF38BDF8),
-						modifier = Modifier.size(23.dp),
+						tint = if (playMode == AudioPlayMode.SEQUENTIAL) OnMediaBackdrop.copy(alpha = 0.72f) else Color(0xFF38BDF8),
+						modifier = Modifier.size(22.dp),
 					)
 				}
 
 				IconButton(
 					enabled = effectivePlaylist.size > 1,
 					onClick = { BackgroundAudioController.stepTrack(-1) },
-					modifier = Modifier.size(48.dp),
+					modifier = Modifier.size(42.dp),
 				) {
 					Icon(
 						Icons.Rounded.SkipPrevious,
 						contentDescription = "上一首",
 						tint = if (effectivePlaylist.size > 1) OnMediaBackdrop else OnMediaBackdrop.copy(alpha = 0.3f),
-						modifier = Modifier.size(34.dp),
+						modifier = Modifier.size(31.dp),
 					)
 				}
 
@@ -4157,14 +4162,14 @@ fun AudioPlayer(
 					shape = CircleShape,
 					color = OnMediaBackdrop,
 					onClick = { BackgroundAudioController.togglePlayPause() },
-					modifier = Modifier.size(66.dp),
+					modifier = Modifier.size(62.dp),
 				) {
 					Box(contentAlignment = Alignment.Center) {
 						Icon(
 							imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
 							contentDescription = if (isPlaying) "暂停" else "播放",
 							tint = MediaBackdrop,
-							modifier = Modifier.size(36.dp),
+							modifier = Modifier.size(34.dp),
 						)
 					}
 				}
@@ -4172,77 +4177,64 @@ fun AudioPlayer(
 				IconButton(
 					enabled = effectivePlaylist.size > 1,
 					onClick = { BackgroundAudioController.stepTrack(1) },
-					modifier = Modifier.size(48.dp),
+					modifier = Modifier.size(42.dp),
 				) {
 					Icon(
 						Icons.Rounded.SkipNext,
 						contentDescription = "下一首",
 						tint = if (effectivePlaylist.size > 1) OnMediaBackdrop else OnMediaBackdrop.copy(alpha = 0.3f),
-						modifier = Modifier.size(34.dp),
+						modifier = Modifier.size(31.dp),
 					)
 				}
 
-				IconButton(
-					enabled = effectivePlaylist.isNotEmpty(),
-					onClick = { showPlaylistSheet = true },
-					modifier = Modifier.size(44.dp),
-				) {
-					Icon(
-						imageVector = Icons.Rounded.QueueMusic,
-						contentDescription = "播放列表 (${effectivePlaylist.size})",
-						tint = if (effectivePlaylist.isNotEmpty()) OnMediaBackdrop.copy(alpha = 0.88f) else OnMediaBackdrop.copy(alpha = 0.3f),
-						modifier = Modifier.size(24.dp),
-					)
-				}
-			}
-
-			Spacer(modifier = Modifier.height(14.dp))
-
-			Row(
-				modifier = Modifier
-					.fillMaxWidth()
-					.padding(bottom = 14.dp),
-				verticalAlignment = Alignment.CenterVertically,
-				horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
-			) {
 				Surface(
-					shape = RoundedCornerShape(16.dp),
-					color = OnMediaBackdrop.copy(alpha = 0.10f),
+					shape = RoundedCornerShape(14.dp),
+					color = OnMediaBackdrop.copy(alpha = 0.12f),
 					border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
 					onClick = { BackgroundAudioController.cycleSpeed() },
 				) {
 					Text(
-						text = "倍速 ${playbackSpeed}x",
+						text = "${playbackSpeed}x",
 						color = if (playbackSpeed == 1.0f) OnMediaBackdrop.copy(alpha = 0.88f) else Color(0xFF38BDF8),
 						fontSize = 11.5.sp,
-						fontWeight = FontWeight.SemiBold,
-						modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+						fontWeight = FontWeight.Bold,
+						modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
 					)
 				}
 
-				Surface(
-					shape = RoundedCornerShape(16.dp),
-					color = OnMediaBackdrop.copy(alpha = 0.10f),
-					border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
-					onClick = { showCastSheet = true },
+				Box(
+					modifier = Modifier.size(44.dp),
+					contentAlignment = Alignment.Center,
 				) {
-					Row(
-						modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-						verticalAlignment = Alignment.CenterVertically,
-						horizontalArrangement = Arrangement.spacedBy(5.dp),
+					IconButton(
+						enabled = effectivePlaylist.isNotEmpty(),
+						onClick = { showPlaylistSheet = true },
+						modifier = Modifier.size(44.dp),
 					) {
 						Icon(
-							imageVector = Icons.Rounded.Cast,
-							contentDescription = "DLNA 投屏",
-							tint = OnMediaBackdrop.copy(alpha = 0.88f),
-							modifier = Modifier.size(14.dp),
+							imageVector = Icons.Rounded.QueueMusic,
+							contentDescription = "播放列表 (${effectivePlaylist.size})",
+							tint = if (effectivePlaylist.isNotEmpty()) OnMediaBackdrop.copy(alpha = 0.88f) else OnMediaBackdrop.copy(alpha = 0.3f),
+							modifier = Modifier.size(23.dp),
 						)
-						Text(
-							text = "DLNA 投屏",
-							color = OnMediaBackdrop.copy(alpha = 0.88f),
-							fontSize = 11.5.sp,
-							fontWeight = FontWeight.Medium,
-						)
+					}
+					if (effectivePlaylist.isNotEmpty()) {
+						Surface(
+							shape = CircleShape,
+							color = Color(0xFF38BDF8),
+							modifier = Modifier
+								.align(Alignment.TopEnd)
+								.padding(top = 3.dp, end = 2.dp),
+						) {
+							Text(
+								text = if (effectivePlaylist.size > 99) "99+" else "${effectivePlaylist.size}",
+								color = Color(0xFF082F49),
+								fontSize = 9.sp,
+								fontWeight = FontWeight.Bold,
+								lineHeight = 9.sp,
+								modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.5.dp),
+							)
+						}
 					}
 				}
 			}
