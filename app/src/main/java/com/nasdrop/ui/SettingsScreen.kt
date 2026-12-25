@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nasdrop.BrowserViewModel
 import com.nasdrop.ConnectionMode
+import com.nasdrop.DeviceName
 import com.nasdrop.NasSystemInfo
 import com.nasdrop.Settings
 import com.nasdrop.app
