@@ -68,7 +68,7 @@ fun SettingsScreen(
 	var passwordVisible by remember { mutableStateOf(false) }
 	var connMode by remember { mutableStateOf(Settings().connectionMode) }
 	val useTs = connMode != ConnectionMode.Direct
-	var hostname by remember { mutableStateOf(Settings().hostname) }
+	var hostname by remember { mutableStateOf(DeviceName.defaultHostname(context)) }
 	var authKey by remember { mutableStateOf("") }
 	var trustAll by remember { mutableStateOf(Settings().trustAllCerts) }
 	var currentPalette by remember { mutableStateOf(Settings().themePalette) }
@@ -516,7 +516,7 @@ fun SettingsScreen(
 									password = password,
 									useTailscale = useTs,
 									connectionMode = connMode,
-									hostname = hostname.ifBlank { "nasdrop-android" },
+									hostname = hostname.ifBlank { DeviceName.defaultHostname(context) },
 									authKey = authKey.trim(),
 									trustAllCerts = trustAll,
 									themePalette = currentPalette,

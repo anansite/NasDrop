@@ -31,6 +31,7 @@ import (
 	// 那个包的注册文件构建标签是 (linux && !android) || (android && !cgo)，
 	// 而 gomobile bind 是 android + cgo，导入它等于什么都没做（.so 里不会有任何
 	// androidbin 符号）。网卡枚举的绕行方案在本包的 interfaces.go 里自己注册。
+	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
@@ -42,15 +43,16 @@ const (
 )
 
 var (
-	mu     sync.Mutex
-	srv    *tsnet.Server
-	ln     net.Listener
-	hs     *http.Server
-	port   int
-	token  string
-	upErr  error
-	target string
-	logBuf []string
+	mu          sync.Mutex
+	srv         *tsnet.Server
+	ln          net.Listener
+	hs          *http.Server
+	rpTransport *http.Transport
+	port        int
+	token       string
+	upErr       error
+	target      string
+	logBuf      []string
 
 	// 上次 Start 的参数，供 Retry 复用
 	lastDir, lastHost, lastKey, lastTarget string
@@ -184,7 +186,7 @@ func Start(stateDir, hostname, authKey, targetURL string) (int32, error) {
 	// 稍等一下，App 第一次打开目录就不会因为“节点还没起来”直接吃一个 502。
 	ready := newReadyChan()
 
-	rp := newReverseProxy(u, s, ready)
+	rp, tr := newReverseProxy(u, s, ready)
 
 	mux := http.NewServeMux()
 	mux.Handle("/", tokenGuard(tk, rp))
@@ -194,7 +196,7 @@ func Start(stateDir, hostname, authKey, targetURL string) (int32, error) {
 	}
 
 	mu.Lock()
-	srv, ln, hs, port, token, upErr, target = s, l, server, p, tk, nil, targetURL
+	srv, ln, hs, rpTransport, port, token, upErr, target = s, l, server, tr, p, tk, nil, targetURL
 	lastDir, lastHost, lastKey, lastTarget = stateDir, hostname, authKey, targetURL
 	mu.Unlock()
 
@@ -226,6 +228,7 @@ func Start(stateDir, hostname, authKey, targetURL string) (int32, error) {
 			return
 		}
 		logf("tsnet 已上线: %v", st.TailscaleIPs)
+		syncHostnameIfNeeded(s, hostname)
 		markReady()
 	}()
 
@@ -509,13 +512,66 @@ func Retry() int32 {
 	return p
 }
 
+// NotifyNetworkChange 在 Android 切网或 App 回到前台时调用：
+// 1. 清理反代连接池中的半开死连接，避免复用旧 socket 卡到 60s 超时；
+// 2. 主动向 tsnet 内部 netmon 注入网络变化事件，立即触发 magicsock 重绑与 DERP 恢复
+//    （避免 Android 上 netmon 默认 10 分钟才轮询一次导致的断网黑洞）。
+// 调用前请先完成 SetInterfaces 与 SetDefaultRoute，保证 netmon 醒来时读到的是最新路由。
+func NotifyNetworkChange() {
+	mu.Lock()
+	s, tr := srv, rpTransport
+	mu.Unlock()
+
+	if tr != nil {
+		tr.CloseIdleConnections()
+	}
+	if s == nil {
+		return
+	}
+	if sys := s.Sys(); sys != nil {
+		if nm, ok := sys.NetMon.GetOK(); ok && nm != nil {
+			nm.InjectEvent()
+			logf("已注入 netmon 网络变化事件并清理空闲连接")
+		}
+	}
+}
+
+// syncHostnameIfNeeded 把新设备名同步到已持久化的 tsnet 节点偏好中（无需重新扫码登录）。
+func syncHostnameIfNeeded(s *tsnet.Server, hostname string) {
+	h := strings.TrimSpace(hostname)
+	if s == nil || h == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cl, err := s.LocalClient()
+	if err != nil {
+		return
+	}
+	if st, err := cl.Status(ctx); err == nil && st.Self != nil && strings.EqualFold(st.Self.HostName, h) {
+		return
+	}
+	mp := &ipn.MaskedPrefs{
+		Prefs:       ipn.Prefs{Hostname: h},
+		HostnameSet: true,
+	}
+	if _, err := cl.EditPrefs(ctx, mp); err != nil {
+		logf("同步设备名 %q 失败: %v", h, err)
+	} else {
+		logf("已同步 Tailscale 设备名: %s", h)
+	}
+}
+
 // Stop 关闭代理并下线节点。可重复调用。
 func Stop() {
 	mu.Lock()
-	s, server, l := srv, hs, ln
-	srv, hs, ln, port, token = nil, nil, nil, 0, ""
+	s, server, l, tr := srv, hs, ln, rpTransport
+	srv, hs, ln, rpTransport, port, token = nil, nil, nil, nil, 0, ""
 	mu.Unlock()
 
+	if tr != nil {
+		tr.CloseIdleConnections()
+	}
 	if server != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		server.Shutdown(ctx)
@@ -541,7 +597,7 @@ func waitReady(ctx context.Context, ready <-chan struct{}, d time.Duration) {
 	}
 }
 
-func newReverseProxy(u *url.URL, s *tsnet.Server, ready <-chan struct{}) *httputil.ReverseProxy {
+func newReverseProxy(u *url.URL, s *tsnet.Server, ready <-chan struct{}) (*httputil.ReverseProxy, *http.Transport) {
 	rp := httputil.NewSingleHostReverseProxy(u)
 
 	// 默认 Director 只改 URL.Host，不会改 Host 头，结果后端收到的是 127.0.0.1:port，
@@ -601,7 +657,7 @@ func newReverseProxy(u *url.URL, s *tsnet.Server, ready <-chan struct{}) *httput
 		w.WriteHeader(http.StatusBadGateway)
 		fmt.Fprintf(w, "nasdrop bridge: %v", err)
 	}
-	return rp
+	return rp, transport
 }
 
 func tokenGuard(tk string, next http.Handler) http.Handler {

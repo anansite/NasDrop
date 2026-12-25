@@ -12,15 +12,13 @@ import java.net.NetworkInterface
 import java.util.Collections
 
 /**
- * 把本机网卡清单推给 Go 侧。
+ * 把本机网卡清单和默认路由推给 Go 侧，并在网络变化或回前台时主动唤醒 tsnet 的 netmon。
  *
- * 为什么需要这个：Android SDK 30 起禁止 app UID 使用 NETLINK_ROUTE 和 /proc/net，
- * Go 标准库的 net.Interfaces() 必然失败，tsnet 会报
- * "route ip+net: netlinkrib: permission denied" 起不来。
- *
- * 但 Java 的 NetworkInterface.getNetworkInterfaces() 和 ConnectivityManager 都是允许的，
- * 所以这里取清单、序列化成 JSON 交给 Go，由 Go 注册成 netmon 的接口获取器
- * （这正是官方 Tailscale Android App 的做法）。
+ * 为什么需要这个：
+ * 1. Android SDK 30 起禁止 app UID 使用 NETLINK_ROUTE 和 /proc/net，Go 标准库的
+ *    net.Interfaces() 必然失败，tsnet 会报 "route ip+net: netlinkrib: permission denied"。
+ * 2. Android 上 tailscale netmon 默认每 10 分钟才轮询一次，切 Wi-Fi / 5G 或锁屏唤醒后
+ *    如果只更新缓存而不调用 InjectEvent()，magicsock 会继续往旧接口发包直到超时。
  */
 internal object IfaceReporter {
 
@@ -29,43 +27,79 @@ internal object IfaceReporter {
 	@Volatile
 	private var registered = false
 
-	/** 注册一次网络变化监听，并立刻推一份当前快照 */
+	@Volatile
+	private var lastSignature: String = ""
+
+	/** 注册一次网络变化监听，并立刻推一份当前快照（启动前不触发 InjectEvent） */
 	fun register(context: Context) {
-		push()
+		val cm = context.getSystemService(ConnectivityManager::class.java)
+		syncState(cm?.getLinkProperties(cm.activeNetwork), notify = false)
 		if (registered) return
 		registered = true
 		runCatching {
-			val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
-			// 默认路由（网卡名 + 网关）也读不到，一并推过去
-			pushRoute(cm.getLinkProperties(cm.activeNetwork))
+			if (cm == null) return
 			cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-				override fun onAvailable(network: Network) = push()
-				override fun onLost(network: Network) = push()
-				override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = push()
+				override fun onAvailable(network: Network) {
+					syncState(cm.getLinkProperties(network), notify = true)
+				}
+
+				override fun onLost(network: Network) {
+					syncState(cm.getLinkProperties(cm.activeNetwork), notify = true)
+				}
+
+				override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+					// 仅当网卡列表或默认路由实际变化时才通知，避免 Wi-Fi 信号强度抖动频繁唤醒
+					syncState(cm.getLinkProperties(network), notify = true, onlyIfChanged = true)
+				}
+
 				override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
-					push()
-					pushRoute(lp)
+					syncState(lp, notify = true)
 				}
 			})
 			Log.i(TAG, "已注册网络变化监听")
 		}.onFailure { Log.w(TAG, "注册网络监听失败", it) }
 	}
 
-	private fun pushRoute(lp: LinkProperties?) {
-		val ifName = lp?.interfaceName ?: return
-		val gw = lp.routes.firstOrNull { it.isDefaultRoute }?.gateway?.hostAddress ?: ""
-		runCatching { TsBridge.setDefaultRoute(ifName, gw) }
-			.onFailure { Log.w(TAG, "推送默认路由失败", it) }
+	/** App 从后台回到前台时调用：刷新快照并强制唤醒 netmon + 清理半开连接 */
+	fun notifyForeground(context: Context) {
+		val cm = context.getSystemService(ConnectivityManager::class.java)
+		syncState(cm?.getLinkProperties(cm.activeNetwork), notify = true, onlyIfChanged = false)
 	}
 
-	/** 重新读取并推送。网络切换后调用，Go 侧下次取值就是新的。 */
-	fun push() {
+	/**
+	 * 严格按顺序执行：
+	 * 1. 更新网卡列表 (SetInterfaces)
+	 * 2. 更新默认路由 (SetDefaultRoute)
+	 * 3. 若需要则通知 Go 唤醒 netmon 并清理空闲连接 (NotifyNetworkChange)
+	 */
+	@Synchronized
+	private fun syncState(lp: LinkProperties?, notify: Boolean, onlyIfChanged: Boolean = false) {
 		val json = runCatching { snapshot() }.getOrElse {
 			Log.w(TAG, "读取网卡清单失败", it)
 			return
 		}
+		val ifName = lp?.interfaceName.orEmpty()
+		val gw = lp?.routes?.firstOrNull { it.isDefaultRoute }?.gateway?.hostAddress.orEmpty()
+		val signature = "$ifName|$gw|$json"
+		if (onlyIfChanged && signature == lastSignature) {
+			return
+		}
+		lastSignature = signature
+
 		runCatching { TsBridge.setInterfaces(json) }
 			.onFailure { Log.w(TAG, "推送网卡清单失败", it) }
+		if (ifName.isNotEmpty() || gw.isNotEmpty()) {
+			runCatching { TsBridge.setDefaultRoute(ifName, gw) }
+				.onFailure { Log.w(TAG, "推送默认路由失败", it) }
+		}
+		if (notify && TsBridge.port > 0) {
+			TsBridge.notifyNetworkChange()
+		}
+	}
+
+	/** 重新读取并推送。网络切换后调用，Go 侧下次取值就是新的。 */
+	fun push() {
+		syncState(lp = null, notify = false)
 	}
 
 	private fun snapshot(): String {

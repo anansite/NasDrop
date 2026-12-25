@@ -409,6 +409,8 @@ class Repository(private val context: Context) {
 
 		val st = TsBridge.status()
 		if (st.startsWith("running") && TsBridge.port > 0) {
+			// App 回到前台时主动刷新网卡快照、唤醒 netmon 并清理反代空闲连接，避免后台冻结后的死连接超时
+			IfaceReporter.notifyForeground(context)
 			updateRouteInfo()
 			return false
 		}

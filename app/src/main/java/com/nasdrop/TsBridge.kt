@@ -96,6 +96,13 @@ object TsBridge {
 		find(c, "setdefaultroute", 2)?.invoke(null, ifName, gateway)
 	}
 
+	/** 通知 Go 侧网络已切换或 App 回到前台：唤醒 netmon 并清理反代空闲连接 */
+	fun notifyNetworkChange() {
+		val c = load() ?: return
+		runCatching { find(c, "notifynetworkchange", 0)?.invoke(null) }
+			.onFailure { Log.w(TAG, "NotifyNetworkChange 调用失败", unwrap(it)) }
+	}
+
 	/**
 	 * 启动内嵌 Tailscale 节点与本地代理，返回本地端口；失败或没有 AAR 时返回 0。
 	 *

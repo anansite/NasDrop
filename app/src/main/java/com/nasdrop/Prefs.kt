@@ -35,6 +35,10 @@ class Prefs(private val context: Context) {
 					if (it[Keys.password].isNullOrBlank()) {
 						it[Keys.password] = Settings().password
 					}
+					val rawHost = it[Keys.hostname]?.trim()
+					if (rawHost.isNullOrBlank() || rawHost == DeviceName.LEGACY_DEFAULT_HOSTNAME) {
+						it[Keys.hostname] = DeviceName.defaultHostname(context)
+					}
 				}
 			}
 		}
@@ -109,7 +113,7 @@ class Prefs(private val context: Context) {
 				?: if (enabled) ConnectionMode.Auto else ConnectionMode.Direct
 			it[Keys.connectionMode] = mode.name
 			it[Keys.useTailscale] = mode != ConnectionMode.Direct
-			it[Keys.hostname] = hostname.trim().ifBlank { "nasdrop-android" }
+			it[Keys.hostname] = hostname.trim().ifBlank { DeviceName.defaultHostname(context) }
 			it[Keys.authKey] = authKey.trim()
 		}
 	}
@@ -217,7 +221,9 @@ class Prefs(private val context: Context) {
 			lastDir = this[Keys.lastDir] ?: "",
 			useTailscale = mode != ConnectionMode.Direct,
 			connectionMode = mode,
-			hostname = this[Keys.hostname] ?: "nasdrop-android",
+			hostname = this[Keys.hostname]?.trim()
+				?.takeIf { it.isNotEmpty() && it != DeviceName.LEGACY_DEFAULT_HOSTNAME }
+				?: DeviceName.defaultHostname(context),
 			authKey = this[Keys.authKey] ?: "",
 			trustAllCerts = this[Keys.trustAllCerts] ?: true,
 			themePalette = this[Keys.themePalette] ?: "AURORA",

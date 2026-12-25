@@ -17,7 +17,7 @@ data class Settings(
 	val lastDir: String = "",
 	val useTailscale: Boolean = true,
 	val connectionMode: ConnectionMode = ConnectionMode.Auto,
-	val hostname: String = "nasdrop-android",
+	val hostname: String = DeviceName.defaultHostname(),
 	val authKey: String = "",
 	/** 开启后跳过服务端证书与主机名校验，仅用于明确可信的私有服务。 */
 	val trustAllCerts: Boolean = true,
@@ -43,7 +43,7 @@ data class Settings(
 		return copy(
 			baseUrl = normalizedUrl.toString(), navUrl = normalizedNav, user = user.trim(), lastDir = lastDir.trim('/'),
 			useTailscale = connectionMode != ConnectionMode.Direct,
-			hostname = hostname.trim().ifBlank { "nasdrop-android" }, authKey = authKey.trim(),
+			hostname = hostname.trim().ifBlank { DeviceName.defaultHostname() }, authKey = authKey.trim(),
 			themePalette = themePalette.trim().ifBlank { "AURORA" },
 		)
 	}
